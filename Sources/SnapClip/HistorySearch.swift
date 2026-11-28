@@ -8,10 +8,10 @@ enum HistorySearch {
         return items.filter { item in
             guard kind == nil || item.kind == kind else { return false }
             if needle.isEmpty { return true }
-            if item.preview.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil {
-                return true
+            if item.kind == .image {
+                return item.preview.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil
             }
-            guard item.kind == .text, HistoryStore.isPathInsideSupportDir(item.absolutePath),
+            guard HistoryStore.isPathInsideSupportDir(item.absolutePath),
                 let text = try? String(contentsOf: item.absolutePath, encoding: .utf8)
             else { return false }
             return text.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil
