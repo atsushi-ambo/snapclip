@@ -115,6 +115,8 @@ print(
 let longText = String(repeating: "prefix ", count: 20) + "Café SearchNeedle 日本語"
 let searchable = store.addText(longText)!
 precondition(!searchable.preview.contains("SearchNeedle"))
+precondition(searchable.preview.hasSuffix("…"))
+precondition(HistorySearch.filter([searchable], query: "…", kind: .text).isEmpty)
 precondition(HistorySearch.filter(store.items, query: "searchneedle", kind: .text).map(\.id) == [searchable.id])
 precondition(HistorySearch.filter(store.items, query: "cafe", kind: nil).map(\.id) == [searchable.id])
 precondition(HistorySearch.filter(store.items, query: "日本語", kind: nil).map(\.id) == [searchable.id])
