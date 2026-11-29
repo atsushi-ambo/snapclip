@@ -25,8 +25,11 @@ final class HistoryStore {
 
     static let supportDir: URL = {
         #if SNAPCLIP_TESTING
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(
-            "SnapClipTests-\(UUID().uuidString)", isDirectory: true)
+        let testRoot =
+            ProcessInfo.processInfo.environment["SNAPCLIP_TEST_ROOT"].map {
+                URL(fileURLWithPath: $0, isDirectory: true)
+            } ?? FileManager.default.temporaryDirectory
+        let dir = testRoot.appendingPathComponent("SnapClipTests-\(UUID().uuidString)", isDirectory: true)
         #else
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         let dir = base.appendingPathComponent("SnapClip", isDirectory: true)

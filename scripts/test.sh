@@ -3,6 +3,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TEST_DIR="$(mktemp -d "${TMPDIR:-/tmp}/snapclip-tests.XXXXXX")"
 trap 'rm -rf "$TEST_DIR"' EXIT
+export SNAPCLIP_TEST_ROOT="$TEST_DIR"
 cp "$ROOT/Tests/ClipboardRestoreTests.swift" "$TEST_DIR/main.swift"
 swiftc -D SNAPCLIP_TESTING -framework AppKit -o "$TEST_DIR/check" \
   "$ROOT/Sources/SnapClip/HistoryStore.swift" \
