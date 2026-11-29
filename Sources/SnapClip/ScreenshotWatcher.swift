@@ -7,7 +7,12 @@ final class ScreenshotWatcher {
     private let pasteboard: NSPasteboard
     private var known = Set<String>()
     private var timer: Timer?
+    private var lastDirectoryStamp: Date?
+    private var lastFullScanUptime: TimeInterval = -.infinity
+    private var hasUnfinishedFile = false
+    private static let fullScanInterval: TimeInterval = 5
 
+    private(set) var fullScanCount = 0
     var onNewScreenshot: (() -> Void)?
 
     init(store: HistoryStore, directory: URL? = nil, pasteboard: NSPasteboard = .general) {
@@ -24,9 +29,11 @@ final class ScreenshotWatcher {
     func start() {
         // Log only the last path component of the home-relative path to reduce username leakage.
         NSLog("SnapClip: watching screenshots in \(directory.lastPathComponent)/")
+        resetScanState()
         timer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
             self?.scan()
         }
+        timer?.tolerance = 0.1
     }
 
     func stop() {
@@ -82,13 +89,40 @@ final class ScreenshotWatcher {
 
     func discardPendingScreenshots() {
         seedKnown()
+        resetScanState()
+    }
+
+    private func resetScanState() {
+        lastDirectoryStamp = nil
+        lastFullScanUptime = -.infinity
+        hasUnfinishedFile = false
+    }
+
+    /// Reading the folder's own modification time is one cheap call; listing and inspecting every file is not.
+    /// A full scan runs when the folder changed, a new file is still being written, or periodically as a
+    /// backstop for files rewritten in place (which does not change the folder's modification time).
+    private func directoryStamp() -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: directory.path))?[.modificationDate] as? Date
     }
 
     func scan() {
         guard !store.isRecordingPaused else {
             seedKnown()
+            resetScanState()
             return
         }
+        let now = Date()
+        let uptime = ProcessInfo.processInfo.systemUptime
+        let stamp = directoryStamp()
+        if !hasUnfinishedFile, let stamp, stamp == lastDirectoryStamp,
+            uptime - lastFullScanUptime < Self.fullScanInterval
+        {
+            return
+        }
+        lastDirectoryStamp = stamp
+        lastFullScanUptime = uptime
+        hasUnfinishedFile = false
+        fullScanCount += 1
         let fm = FileManager.default
         guard
             let files = try? fm.contentsOfDirectory(
@@ -101,9 +135,11 @@ final class ScreenshotWatcher {
                 ],
                 options: [.skipsHiddenFiles]
             )
-        else { return }
+        else {
+            lastDirectoryStamp = nil
+            return
+        }
 
-        let now = Date()
         // Folder enumeration has no chronological guarantee; the newest capture
         // must be the last image copied when several arrive together.
         let images = files.filter { isSafeImageFile($0) }.sorted {
@@ -122,7 +158,10 @@ final class ScreenshotWatcher {
             guard let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
                 let mdate = vals.contentModificationDate,
                 let size = vals.fileSize, size > 0
-            else { continue }
+            else {
+                hasUnfinishedFile = true
+                continue
+            }
 
             if size > HistoryStore.maxImageBytes {
                 known.insert(key)
@@ -130,10 +169,16 @@ final class ScreenshotWatcher {
                 continue
             }
 
-            if now.timeIntervalSince(mdate) < 0.35 { continue }
+            if now.timeIntervalSince(mdate) < 0.35 {
+                hasUnfinishedFile = true
+                continue
+            }
 
             // Retry incomplete files instead of marking them as captured forever.
-            guard let data = try? Data(contentsOf: url), NSImage(data: data) != nil else { continue }
+            guard let data = try? Data(contentsOf: url), NSImage(data: data) != nil else {
+                hasUnfinishedFile = true
+                continue
+            }
             let existing = store.items.first.flatMap { item -> ClipItem? in
                 guard item.kind == .image,
                     (try? Data(contentsOf: item.absolutePath)) == data
@@ -142,7 +187,10 @@ final class ScreenshotWatcher {
             }
             guard let item = existing ?? store.addImage(from: data, preferredExt: url.pathExtension),
                 store.restoreToPasteboard(item, pasteboard: pasteboard)
-            else { continue }
+            else {
+                hasUnfinishedFile = true
+                continue
+            }
             store.markIgnoreNextChange(pasteboard: pasteboard)
             known.insert(key)
             NSLog("SnapClip: screenshot copied to clipboard")
