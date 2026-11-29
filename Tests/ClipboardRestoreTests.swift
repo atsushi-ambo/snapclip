@@ -125,6 +125,8 @@ print(
 let longText = String(repeating: "prefix ", count: 20) + "Café SearchNeedle 日本語"
 let searchable = store.addText(longText)!
 precondition(!searchable.preview.contains("SearchNeedle"))
+precondition(searchable.preview.hasSuffix("…"))
+precondition(HistorySearch.filter([searchable], query: "…", kind: .text).isEmpty)
 precondition(HistorySearch.filter(store.items, query: "searchneedle", kind: .text).map(\.id) == [searchable.id])
 precondition(HistorySearch.filter(store.items, query: "cafe", kind: nil).map(\.id) == [searchable.id])
 precondition(HistorySearch.filter(store.items, query: "日本語", kind: nil).map(\.id) == [searchable.id])
@@ -223,3 +225,91 @@ let square = ClipThumbnail.menuSize(pixelW: 500, pixelH: 500)
 precondition(
     square.width <= ClipThumbnail.menuMaxSize.height + 0.5 && square.height <= ClipThumbnail.menuMaxSize.height + 0.5)
 print("PASS: menu thumbnails keep wide screenshots recognizable")
+
+store.clear()
+let limitedStore = HistoryStore(maxItems: 2, preferences: preferences)
+let oldest = limitedStore.addText("oldest retention fixture")!
+let middle = limitedStore.addText("middle retention fixture")!
+let newest = limitedStore.addText("newest retention fixture")!
+precondition(limitedStore.items.map(\.id) == [newest.id, middle.id], "Keep the newest clips in order")
+precondition(!FileManager.default.fileExists(atPath: oldest.absolutePath.path), "Delete the evicted clip file")
+let retainedMiddle = try String(contentsOf: middle.absolutePath, encoding: .utf8)
+let retainedNewest = try String(contentsOf: newest.absolutePath, encoding: .utf8)
+precondition(retainedMiddle == "middle retention fixture")
+precondition(retainedNewest == "newest retention fixture")
+let reloadedLimitedStore = HistoryStore(maxItems: 2, preferences: preferences)
+precondition(reloadedLimitedStore.items == limitedStore.items, "Persist the retained history across restarts")
+print("PASS: history limit evicts the oldest file, preserves retained text, and survives reload")
+
+limitedStore.clear()
+let sharedPrefix = String(repeating: "same preview ", count: 10)
+let firstText = sharedPrefix + "first ending\r\n"
+let secondText = sharedPrefix + "second ending\r\n"
+let firstDistinct = limitedStore.addText(firstText)!
+let secondDistinct = limitedStore.addText(secondText)!
+precondition(firstDistinct.preview == secondDistinct.preview, "Fixture previews must collide")
+precondition(limitedStore.items.map(\.id) == [secondDistinct.id, firstDistinct.id])
+let beforeDuplicate = limitedStore.items
+precondition(limitedStore.addText(secondText) == nil, "Skip an exact consecutive text duplicate")
+precondition(limitedStore.items == beforeDuplicate, "A duplicate must not evict another clip")
+let firstDistinctText = try String(contentsOf: firstDistinct.absolutePath, encoding: .utf8)
+let secondDistinctText = try String(contentsOf: secondDistinct.absolutePath, encoding: .utf8)
+precondition(firstDistinctText == firstText && secondDistinctText == secondText, "Preserve both complete texts")
+let reloadedDistinctStore = HistoryStore(maxItems: 2, preferences: preferences)
+precondition(reloadedDistinctStore.items == beforeDuplicate, "Persist distinct clips despite identical previews")
+print("PASS: identical text previews preserve distinct clips; exact consecutive duplicates do not evict history")
+
+limitedStore.clear()
+let composedText = "Caf\u{00E9}"
+let decomposedText = "Cafe\u{0301}"
+let savedComposed = limitedStore.addText(composedText)!
+let savedDecomposed = limitedStore.addText(decomposedText)!
+let composedBytes = try Data(contentsOf: savedComposed.absolutePath)
+let decomposedBytes = try Data(contentsOf: savedDecomposed.absolutePath)
+precondition(composedBytes == Data(composedText.utf8) && decomposedBytes == Data(decomposedText.utf8))
+precondition(limitedStore.addText(decomposedText) == nil, "Skip consecutive copies with identical UTF-8 bytes")
+precondition(limitedStore.items.map(\.id) == [savedDecomposed.id, savedComposed.id])
+print("PASS: canonically equivalent text with different UTF-8 bytes stays distinct")
+
+limitedStore.clear()
+let batchDir = HistoryStore.supportDir.appendingPathComponent("batch-watch", isDirectory: true)
+try FileManager.default.createDirectory(at: batchDir, withIntermediateDirectories: true)
+let batchWatcher = ScreenshotWatcher(store: limitedStore, directory: batchDir, pasteboard: pb)
+let olderPNG = solidPNG(width: 4, height: 4, left: .red, right: .red)
+let newerPNG = solidPNG(width: 4, height: 4, left: .blue, right: .blue)
+let newerScreenshot = batchDir.appendingPathComponent("a-newer.png")
+let olderScreenshot = batchDir.appendingPathComponent("z-older.png")
+let batchTime = Date()
+try newerPNG.write(to: newerScreenshot)
+try olderPNG.write(to: olderScreenshot)
+try FileManager.default.setAttributes(
+    [.modificationDate: batchTime.addingTimeInterval(-2)], ofItemAtPath: newerScreenshot.path)
+try FileManager.default.setAttributes(
+    [.modificationDate: batchTime.addingTimeInterval(-4)], ofItemAtPath: olderScreenshot.path)
+var batchCopies: [Data] = []
+batchWatcher.onNewScreenshot = {
+    batchCopies.append(pb.data(forType: .png)!)
+}
+batchWatcher.scan()
+precondition(batchCopies == [olderPNG, newerPNG], "Copy a batch in modification order, regardless of filenames")
+precondition(pb.data(forType: .png) == newerPNG, "Leave the newest screenshot on the clipboard")
+let batchHistory = try limitedStore.items.map { try Data(contentsOf: $0.absolutePath) }
+precondition(batchHistory == [newerPNG, olderPNG], "Keep the newest screenshot first in history")
+batchWatcher.scan()
+precondition(batchCopies.count == 2, "Do not recopy a processed batch")
+print("PASS: screenshot batches copy oldest to newest and are not replayed")
+
+let capturedItems = limitedStore.items
+limitedStore.clear()
+precondition(limitedStore.items.isEmpty, "Clear captured screenshots from history")
+precondition(
+    capturedItems.allSatisfy { !FileManager.default.fileExists(atPath: $0.absolutePath.path) },
+    "Delete the stored history copies")
+let reloadedClearedStore = HistoryStore(maxItems: 2, preferences: preferences)
+precondition(reloadedClearedStore.items.isEmpty, "Cleared history stays empty after reload")
+let originalOlderPNG = try Data(contentsOf: olderScreenshot)
+let originalNewerPNG = try Data(contentsOf: newerScreenshot)
+precondition(originalOlderPNG == olderPNG && originalNewerPNG == newerPNG, "Preserve original screenshot files")
+batchWatcher.scan()
+precondition(batchCopies.count == 2 && limitedStore.items.isEmpty, "Do not recapture cleared screenshots")
+print("PASS: clearing screenshot history deletes stored copies, preserves originals, and does not replay them")
