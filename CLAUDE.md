@@ -1,1 +1,1 @@
-Follow [AGENTS.md](AGENTS.md) for development and verification commands.
+Follow [AGENTS.md](AGENTS.md) for repository instructions.

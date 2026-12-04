@@ -19,11 +19,5 @@ jobs:
           persist-credentials: false
       - name: Check Swift toolchain
         run: swift --version
-      - name: Lint
-        run: ./scripts/lint.sh
-      - name: Test
-        run: ./scripts/test.sh
-      - name: Build
-        run: ./scripts/build.sh
-      - name: Verify signed app
-        run: codesign --verify --deep --strict dist/SnapClip.app
+      - name: Check
+        run: ./scripts/check.sh

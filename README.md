@@ -97,15 +97,7 @@ Pausing stops new clipboard and screenshot entries from being added to SnapClip 
 
 ## Development checks
 
-Run `./scripts/lint.sh` for strict Swift formatting and shell syntax checks, then
-`./scripts/test.sh`, `./scripts/build.sh`, and
-`codesign --verify --deep --strict dist/SnapClip.app`. Use the toolchain-bundled
-`swift format` (configuration checked with 6.4.4); no formatter dependency is installed.
-
-Run `./scripts/test.sh` to check clipboard restoration, exact text preservation, screenshot handling, missed-copy regressions, and simultaneous-start/crash recovery. Tests use temporary history storage and a separate clipboard.
-
-Clipboard tests refuse to compile without `-D SNAPCLIP_TESTING`, which selects
-temporary history storage. See [AGENTS.md](AGENTS.md) for agent instructions.
+Run `./scripts/check.sh` to run the same lint, isolated tests, build and signature verification as CI. This requires the toolchain-bundled `swift format`. The tests use temporary history, isolated preferences and a separate pasteboard. Testing the actual menu and Accessibility permissions requires a separate manual check.
 
 ## Logs
 
@@ -122,15 +114,7 @@ History (dirs `700`, files `600`):
 
 ## Privacy & security
 
-- **Local only** — no network calls  
-- History can include secrets if you copy them (passwords, tokens). Clear history when needed.  
-- Support directory `700`; item files and index `600`  
-- Text &gt; **2 MB** and images &gt; **50 MB** are skipped  
-- Symlinks and non-direct children in the screenshot folder are ignored  
-- History paths are validated so entries cannot escape the support directory  
-- Ad-hoc code signing for local use only — prefer building from this repo  
-
-See [SECURITY.md](SECURITY.md).
+SnapClip stores clipboard history in plaintext on this Mac. The [security policy](SECURITY.md) explains what is saved, limits, permissions and how to remove the history.
 
 ## Why not Desktop for screenshots?
 
